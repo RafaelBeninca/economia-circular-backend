@@ -31,6 +31,18 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     </properties>
 
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>org.springframework.ai</groupId>
+                <artifactId>spring-ai-bom</artifactId>
+                <version>1.1.8</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
     <dependencies>
         <!-- Aula 07: Spring MVC + servidor Tomcat embutido: é o que permite @RestController/@GetMapping. -->
         <dependency>
@@ -38,6 +50,11 @@
             <groupId>org.springframework.boot</groupId>
             <!-- Adiciona Spring MVC, Jackson e Tomcat embutido. -->
             <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-mcp-server-webmvc</artifactId>
         </dependency>
 
         <!-- Aula 07: habilita @Valid e as anotações de validação (@NotBlank...) usadas nos DTOs de

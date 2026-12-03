@@ -10,6 +10,8 @@ import java.util.Comparator;
 // Importa a lista de erros por campo.
 import java.util.List;
 
+import api.assistente.AssistenteIndisponivelException;
+
 // Importa o enum com os status HTTP conhecidos pelo Spring.
 import org.springframework.http.HttpStatus;
 // Importa o tipo usado para montar uma resposta HTTP completa.
@@ -59,6 +61,14 @@ public class ApiExceptionHandler {
     public ResponseEntity<ErroDTO> tratarNaoEncontrado(RecursoNaoEncontradoException e, HttpServletRequest request) {
         // Sem erros de campo: a lista vai vazia, mas vai (o campo sempre existe).
         return responder(HttpStatus.NOT_FOUND, e.getMessage(), request, List.of());
+    }
+
+    @ExceptionHandler(AssistenteIndisponivelException.class)
+    public ResponseEntity<ErroDTO> tratarAssistenteIndisponivel(
+            AssistenteIndisponivelException e,
+            HttpServletRequest request) {
+
+        return responder(HttpStatus.BAD_GATEWAY, e.getMessage(), request, List.of());
     }
 
     // 400 de regra de negócio: o pedido veio no formato certo, mas o Service
