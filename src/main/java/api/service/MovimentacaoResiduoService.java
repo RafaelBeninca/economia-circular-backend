@@ -4,6 +4,7 @@ import api.dto.MovimentacaoResiduoRequestDTO;
 import api.dto.MovimentacaoResiduoResponseDTO;
 import api.enums.TipoMovimentacaoResiduo;
 import api.mapper.MovimentacaoResiduoMapper;
+import api.messaging.MovimentacaoResiduoEventoPublisher;
 import api.repository.MaterialRepository;
 import api.repository.MovimentacaoResiduoRepository;
 import org.springframework.stereotype.Service;
@@ -17,8 +18,10 @@ import java.util.List;
 //             daquele material
 //         R2: Movimentações com o tipo 'SAIDA' devem possuir quantidade negativa, e movimentações do tipo 'ENTRADA' devem possuir
 //             quantidade positiva
+// EVENTOS: ao registrar uma movimentação, publica "movimentacao.registrada" no RabbitMQ e responde
+//          sem esperar; o AlertaResiduoListener processa o evento depois (carta bônus C★).
 //
-// ROTAS ATENDIDAS: GET /movimentacoesResiduos, GET /movimentacoesResiduos/{id}, POST /movimentacoesResiduos e DELETE /movimentacoesResiduos/{id} (/movimentacoesResiduos em docs/contrato-da-api.md)
+// ROTAS ATENDIDAS: GET /movimentacoesResiduos (com o filtro opcional ?materialId=), GET /movimentacoesResiduos/{id}, POST /movimentacoesResiduos e DELETE /movimentacoesResiduos/{id} (/movimentacoesResiduos em docs/contrato-da-api.md)
 // SITUAÇÃO: implementada
 @Service
 public class MovimentacaoResiduoService {
@@ -26,15 +29,27 @@ public class MovimentacaoResiduoService {
     private final MovimentacaoResiduoRepository movimentacaoResiduoRepository;
     private final MovimentacaoResiduoMapper movimentacaoResiduoMapper;
     private final MaterialRepository materialRepository;
+    private final MovimentacaoResiduoEventoPublisher eventos;
 
-    public MovimentacaoResiduoService(MovimentacaoResiduoRepository movimentacaoResiduoRepository, MovimentacaoResiduoMapper movimentacaoResiduoMapper, MaterialRepository materialRepository) {
+    public MovimentacaoResiduoService(MovimentacaoResiduoRepository movimentacaoResiduoRepository, MovimentacaoResiduoMapper movimentacaoResiduoMapper, MaterialRepository materialRepository, MovimentacaoResiduoEventoPublisher eventos) {
         this.movimentacaoResiduoRepository = movimentacaoResiduoRepository;
         this.movimentacaoResiduoMapper = movimentacaoResiduoMapper;
         this.materialRepository = materialRepository;
+        this.eventos = eventos;
     }
 
-    public List<MovimentacaoResiduoResponseDTO> listar() {
-        return movimentacaoResiduoMapper.toResponseList(this.movimentacaoResiduoRepository.findAll());
+    // materialId é opcional. Sem ele, a resposta é a lista de todas as movimentações;
+    // com ele, vira o extrato de um material. As duas consultas já saem ordenadas da
+    // movimentação mais recente para a mais antiga.
+    //
+    // Um materialId que não existe devolve lista vazia, e não 404: filtro que não encontra
+    // nada é um resultado vazio, não um recurso inexistente.
+    public List<MovimentacaoResiduoResponseDTO> listar(Long materialId) {
+        var movimentacoes = materialId == null
+                ? this.movimentacaoResiduoRepository.findAllByOrderByCriadoEmDesc()
+                : this.movimentacaoResiduoRepository.findByMaterialIdOrderByCriadoEmDesc(materialId);
+
+        return movimentacaoResiduoMapper.toResponseList(movimentacoes);
     }
 
     public MovimentacaoResiduoResponseDTO listarPorId(Long id) {
@@ -63,6 +78,10 @@ public class MovimentacaoResiduoService {
         }
 
         var movimentacaoResiduo = this.movimentacaoResiduoRepository.save(movimentacaoResiduoMapper.toEntity(requestDTO, material));
+
+        // Grava primeiro, publica depois. O trabalho pesado (alertas) fica com o consumidor;
+        // a requisição responde 201 sem esperar por ele, e o broker fora do ar não a derruba.
+        this.eventos.publicarRegistrada(movimentacaoResiduo);
 
         return this.movimentacaoResiduoMapper.toResponse(movimentacaoResiduo);
     }

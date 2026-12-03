@@ -9,6 +9,7 @@ import org.springaicommunity.mcp.annotation.McpTool;
 import org.springaicommunity.mcp.annotation.McpToolParam;
 import org.springframework.stereotype.Component;
 
+import api.dto.MaterialComSaldoResponseDTO;
 import api.dto.MaterialRequestDTO;
 import api.dto.MaterialResponseDTO;
 import api.dto.MovimentacaoResiduoRequestDTO;
@@ -48,10 +49,10 @@ public class EconomiaCircularMcpTools {
         }
 
         @McpTool(name = "listar_materiais", description = "Lista todos os materiais cadastrados, com id, nome, unidade de medida, "
-                        + "preço por unidade e tipo de material. Use quando o usuário perguntar quais "
+                        + "preço por unidade, tipo de material e saldo atual. Use quando o usuário perguntar quais "
                         + "materiais existem ou quando precisar descobrir o id de um material antes de "
                         + "registrar uma movimentação.", annotations = @McpTool.McpAnnotations(title = "Listar materiais", readOnlyHint = true, destructiveHint = false, openWorldHint = false))
-        public List<MaterialResponseDTO> listarMateriais() {
+        public List<MaterialComSaldoResponseDTO> listarMateriais() {
                 return materialService.listar();
         }
 
@@ -60,7 +61,7 @@ public class EconomiaCircularMcpTools {
                         + "ENTRADA tem quantidade positiva e SAIDA tem quantidade negativa; o saldo de um "
                         + "material é a soma das quantidades das movimentações dele.", annotations = @McpTool.McpAnnotations(title = "Listar movimentações", readOnlyHint = true, destructiveHint = false, openWorldHint = false))
         public List<MovimentacaoResiduoResponseDTO> listarMovimentacoes() {
-                return movimentacaoService.listar();
+                return movimentacaoService.listar(null);
         }
 
         @McpTool(name = "registrar_movimentacao_residuo", description = "Registra uma entrada ou saída de resíduo no estoque e devolve a "
@@ -98,7 +99,7 @@ public class EconomiaCircularMcpTools {
                         + "listar_tipos_materiais para descobrir um tipoMaterialId válido. "
                         + "O nome não pode ser vazio, o preço deve ser maior que zero e a unidade "
                         + "deve ser UNIDADE, PECA, METRO ou QUILO.", annotations = @McpTool.McpAnnotations(title = "Criar material", readOnlyHint = false, destructiveHint = false, openWorldHint = false))
-        public MaterialResponseDTO criarMaterial(
+        public MaterialComSaldoResponseDTO criarMaterial(
                         @McpToolParam(description = "Nome do material", required = true) String nome,
                         @McpToolParam(description = "Preço por unidade, maior que zero", required = true) Double precoPorUnidade,
                         @McpToolParam(description = "Unidade: UNIDADE, PECA, METRO ou QUILO", required = true) String unidadeMedida,
@@ -149,7 +150,7 @@ public class EconomiaCircularMcpTools {
 
         @McpTool(name = "buscar_material_por_id", description = "Busca um único material pelo id. Use quando o usuário citar um id "
                         + "específico ou antes de atualizar/excluir um material.", annotations = @McpTool.McpAnnotations(title = "Buscar material por id", readOnlyHint = true, destructiveHint = false, openWorldHint = false))
-        public MaterialResponseDTO buscarMaterialPorId(
+        public MaterialComSaldoResponseDTO buscarMaterialPorId(
                         @McpToolParam(description = "Id do material", required = true) Long materialId) {
 
                 return materialService.listarPorId(materialId);

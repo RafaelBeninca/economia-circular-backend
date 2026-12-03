@@ -64,8 +64,76 @@ services:
       # Tenta cinco vezes antes de marcar o serviço como unhealthy.
       retries: 5
 
+  # Carta bônus C★: o broker de mensagens. A API publica o evento "movimentacao.registrada"
+  # aqui e o AlertaResiduoListener consome da fila residuos.alertas.
+  rabbitmq:
+    # Imagem oficial com o painel de administração (management) já incluído. Versão fixa.
+    image: rabbitmq:3.13-management-alpine
+    container_name: projeto-final-rabbitmq
+    environment:
+      # Manda o plugin de administração carregar carga/definitions.json ao subir: usuário,
+      # exchange, filas e binding já existem antes da API conectar (os mesmos do RabbitConfig).
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: -rabbitmq_management load_definitions "/etc/rabbitmq/definitions.json"
+    ports:
+      # 5677 no host = protocolo AMQP, o que a API usa para publicar e consumir.
+      # (5674 é o dos exemplos das aulas; outra porta deixa os dois subirem juntos.)
+      - "5677:5672"
+      # 15677 no host = painel web: http://localhost:15677 (usuário e senha: projeto).
+      - "15677:15672"
+    volumes:
+      # Guarda filas e mensagens entre reinicializações.
+      - rabbitmq_data:/var/lib/rabbitmq
+      - ./carga/definitions.json:/etc/rabbitmq/definitions.json:ro
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+
+  # Pico de acessos na fila (opcional): publica eventos direto na exchange para mostrar que eles
+  # se acumulam na fila e o consumidor os processa no próprio ritmo, sem afetar a API.
+  # Só roda com: docker compose --profile carga run --rm perftest
+  perftest:
+    image: pivotalrabbitmq/perf-test:2.26.0
+    profiles: ["carga"]
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    volumes:
+      - ./carga/evento.json:/carga/evento.json:ro
+    # --predeclared: usa a exchange e a fila que já existem, sem recriar.
+    # --consumers 0: quem consome é a API. --rate: mensagens por segundo; --time: segundos.
+    command:
+      - --uri
+      - amqp://projeto:projeto@rabbitmq:5672
+      - --predeclared
+      - --exchange
+      - residuos.eventos
+      - --type
+      - topic
+      - --routing-key
+      - movimentacao.registrada
+      - --queue
+      - residuos.alertas
+      - --body
+      - /carga/evento.json
+      - --body-content-type
+      - application/json
+      - --producers
+      - ${CARGA_PRODUTORES:-1}
+      - --consumers
+      - "0"
+      - --rate
+      - ${CARGA_TAXA:-200}
+      - --time
+      - ${CARGA_SEGUNDOS:-30}
+      - --flag
+      - persistent
+
 # Declara os volumes nomeados usados pelos serviços.
 volumes:
   # Mantém os dados do PostgreSQL entre reinicializações.
   postgres_data:
   ollama_data:
+  # Mantém filas e mensagens do RabbitMQ entre reinicializações.
+  rabbitmq_data:

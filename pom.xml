@@ -113,6 +113,27 @@
             <!-- A mesma versão do exemplo da Aula 09. -->
             <version>2.9.1</version>
         </dependency>
+
+        <!-- Carta bônus C★ (mensageria, Aula 12): o cliente do RabbitMQ (Spring AMQP).
+             Traz o RabbitTemplate, para PUBLICAR eventos, e o @RabbitListener, para CONSUMIR. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-amqp</artifactId>
+        </dependency>
+
+        <!-- Actuator (Aula 13): /actuator/health mostra se banco e RabbitMQ estão no ar, e
+             /actuator/metrics conta eventos publicados e consumidos (o MeterRegistry vem daqui). -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+
+        <!-- Testes unitários: JUnit 5, Mockito e AssertJ. Só entram no build de teste. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>

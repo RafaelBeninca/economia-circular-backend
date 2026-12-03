@@ -1,0 +1,36 @@
+{
+  "users": [
+    { "name": "projeto", "password": "projeto", "tags": "administrator" }
+  ],
+  "vhosts": [
+    { "name": "/" }
+  ],
+  "permissions": [
+    { "user": "projeto", "vhost": "/", "configure": ".*", "write": ".*", "read": ".*" }
+  ],
+  "exchanges": [
+    {
+      "name": "residuos.eventos", "vhost": "/", "type": "topic",
+      "durable": true, "auto_delete": false, "internal": false, "arguments": {}
+    }
+  ],
+  "queues": [
+    {
+      "name": "residuos.alertas", "vhost": "/", "durable": true, "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "residuos.alertas.dlq"
+      }
+    },
+    {
+      "name": "residuos.alertas.dlq", "vhost": "/", "durable": true, "auto_delete": false,
+      "arguments": {}
+    }
+  ],
+  "bindings": [
+    {
+      "source": "residuos.eventos", "vhost": "/", "destination": "residuos.alertas",
+      "destination_type": "queue", "routing_key": "movimentacao.*", "arguments": {}
+    }
+  ]
+}
