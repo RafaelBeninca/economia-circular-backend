@@ -50,6 +50,32 @@ public class MaterialService {
         return this.materialMapper.toResponse(material);
     }
 
+    public MaterialResponseDTO atualizar(Long id, MaterialRequestDTO requestDTO) {
+        var material = materialRepository.findById(id)
+                .orElseThrow(() -> new RecursoNaoEncontradoException("Material não encontrado!"));
+
+        var tipoMaterial = tipoMaterialRepository.findById(requestDTO.tipoMaterialId())
+                .orElseThrow(() -> new RecursoNaoEncontradoException("Tipo Material não encontrado!"));
+
+        String nome = requestDTO.nome().trim();
+
+        boolean duplicado = materialRepository
+                .existsByNomeIgnoreCaseAndUnidadeMedida(nome, requestDTO.unidadeMedida())
+                && (!material.getNome().equalsIgnoreCase(nome)
+                    || material.getUnidadeMedida() != requestDTO.unidadeMedida());
+
+        if (duplicado) {
+            throw new RegraDeNegocioException("Já existe um material com esse nome e unidade de medida!");
+        }
+
+        material.setNome(nome);
+        material.setUnidadeMedida(requestDTO.unidadeMedida());
+        material.setPrecoPorUnidade(requestDTO.precoPorUnidade());
+        material.setTipoMaterial(tipoMaterial);
+
+        return materialMapper.toResponse(materialRepository.save(material));
+    }
+
     public void remover(Long id) {
         var material = this.materialRepository.findById(id).orElseThrow(() -> new RecursoNaoEncontradoException("Material não encontrado!"));
 
