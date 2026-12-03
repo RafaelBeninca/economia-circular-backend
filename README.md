@@ -187,9 +187,6 @@ Com a API no ar:
 | <http://localhost:8080/swagger-ui.html> | Swagger UI: as rotas, com **Try it out** para enviar requisições |
 | <http://localhost:8080/v3/api-docs> | O contrato OpenAPI em JSON |
 
-> **Aviso (pendente no grupo):** com `spring.jpa.hibernate.ddl-auto=validate`, a API não sobe num banco novo. As migrations criam os `id` como `SERIAL` (integer) e os valores como `NUMERIC(12,2)`, e as entidades usam `Long` e `Double`. Até o grupo decidir a correção, suba sem a validação:
-> `./mvnw spring-boot:run -Dspring-boot.run.arguments=--spring.jpa.hibernate.ddl-auto=none`
-
 Para testar as rotas, use o Swagger UI ou o **Postman**. No Postman, importe todas as rotas de uma vez: **Import** → **Link** → `http://localhost:8080/v3/api-docs`.
 
 Para parar: `Ctrl+C` na API e `docker compose stop` no banco e no RabbitMQ. Para apagar o banco e rodar as migrations do zero: `docker compose down -v` e suba de novo.
@@ -289,7 +286,7 @@ Os alertas aparecem em `GET /alertasResiduos` alguns instantes depois da movimen
 | API e regras | As rotas `POST`, `GET`, `GET /{id}` e `DELETE /{id}` das 3 entidades funcionam, e `PUT /{id}` edita tipos de materiais e materiais; R1, R2 e R3 estão implementadas |
 | Consumo por um front | `GET /materiais` devolve o saldo de cada material, `GET /movimentacoesResiduos` aceita o filtro `?materialId=` e traz a data de cada movimentação, e o CORS está liberado para o front em desenvolvimento |
 
-**Validação das mudanças para o frontend:** CORS, saldo, data, filtro e `PUT` foram executados contra a API com PostgreSQL e RabbitMQ em Docker (JDK 25), num banco novo, com a API subida com `ddl-auto=none` (veja o aviso em [Como executar](#como-executar)). Os enums chegam ao banco nos valores das migrations (`quilo`, `entrada`).
+**Validação das mudanças para o frontend:** CORS, saldo, data, filtro e `PUT` foram executados contra a API com PostgreSQL e RabbitMQ em Docker (JDK 25), num banco novo. Os enums chegam ao banco nos valores das migrations (`quilo`, `entrada`).
 
 **Estado atual:** nada planejado nesta etapa está pendente: `PUT` e `DELETE` já estão implementadas.
 
