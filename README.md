@@ -15,8 +15,10 @@ Projeto Final da disciplina de Backend (Engenharia de Software, SATC). **Etapa 1
 - [Entidades](#entidades)
 - [Rotas](#rotas)
 - [Como executar](#como-executar)
+- [Carta-desafio sorteada](#carta-desafio-sorteada)
 - [MCP (assistente de IA)](#mcp-assistente-de-ia)
 - [Mensageria (carta bônus C★)](#mensageria-carta-bônus-c)
+- [Limitações do projeto](#limitações-do-projeto)
 - [Situação do projeto](#situação-do-projeto)
 - [Documentação](#documentação)
 
@@ -50,6 +52,10 @@ Os resíduos gerados na produção não têm gestão, onde ninguém sabe ao cert
 
 **Fora do escopo:** logística de transporte de resíduos e gerenciamento de destinos homologados.
 
+**Domínio:** gestão de resíduos de produção. As entidades, os nomes e as regras (R1 a R3 e os alertas A1 e A2) pertencem a esse tema: o saldo de um material é a soma das movimentações dele, e o valor parado é saldo × preço por unidade.
+
+**Aplicação prática: processamento em tempo real.** Cada entrada ou saída registrada vira um evento (`movimentacao.registrada`) publicado numa fila do RabbitMQ. Um consumidor processa o evento assim que ele chega, recalcula o saldo e o valor parado do material e gera alertas (`ESGOTADO`, `VALOR_PARADO`) consultáveis em `GET /alertasResiduos`. A aplicação usa os dados reais do domínio (materiais, saldos e preços) e não cria entidade só para encaixá-la. O detalhamento está em [Mensageria](#mensageria-carta-bônus-c).
+
 ## Tecnologias
 
 | O quê | Qual |
@@ -59,7 +65,14 @@ Os resíduos gerados na produção não têm gestão, onde ninguém sabe ao cert
 | Banco de dados | PostgreSQL 16, em Docker |
 | Migrations | Flyway |
 | Documentação da API | springdoc-openapi (Swagger UI) |
+| Persistência | Spring Data JPA (Hibernate) sobre PostgreSQL |
+| MCP | Spring AI 1.1.8, `spring-ai-starter-mcp-server-webmvc`, endpoint `/mcp` ([detalhes](#mcp-assistente-de-ia)) |
+| Assistente de IA | Cliente de modelo compatível com a API da OpenAI; Ollama (`qwen2.5:3b`) em Docker, no profile opcional `ia` |
 | Mensageria | RabbitMQ 3.13, em Docker, com Spring AMQP ([detalhes](#mensageria-carta-bônus-c)) |
+| Observabilidade | Spring Boot Actuator (`/actuator/health` e `/actuator/metrics`) |
+| Testes | JUnit, via `./mvnw test` |
+| Frontend | React, Vite e TypeScript, em [`frontend/`](frontend/README.md) |
+| Hospedagem | Vercel (`Dockerfile.vercel` e `frontend/vercel.json`) |
 | CORS | Liberado para `http://localhost:5173` e `http://127.0.0.1:5173`, os endereços do front em desenvolvimento |
 
 ## Arquitetura
@@ -81,6 +94,7 @@ A API é organizada em camadas. Uma requisição entra pelo Controller, passa pe
 | TipoMaterial | A categoria de um material (por exemplo, Metal ou Biológico) | Classifica vários materiais |
 | Material | Um resíduo controlado, com unidade de medida e preço por unidade | Pertence a um tipo de material e aparece em várias movimentações |
 | MovimentacaoResiduo | Uma entrada ou saída de um material, com a data em que foi registrada | Pertence a um material |
+| AlertaResiduo | Um aviso gerado pelo consumidor da fila: material `ESGOTADO` ou com `VALOR_PARADO` acima do limite. Guarda o saldo e o valor parado do momento | Referencia a movimentação e o material pelos ids, sem chave estrangeira: é um registro histórico e continua existindo se eles forem removidos |
 
 Atributos, tipos e o diagrama das tabelas estão em [docs/modelo-de-dominio.md](docs/modelo-de-dominio.md).
 
@@ -105,6 +119,8 @@ Atributos, tipos e o diagrama das tabelas estão em [docs/modelo-de-dominio.md](
 | `POST` | `/movimentacoesResiduos` | Registra uma entrada ou saída de resíduo | R1 e R2 | `201`   | `400`, `404` |
 | `DELETE` | `/movimentacoesResiduos/{id}` | Remove uma movimentação | Nenhuma | `204` | `404` |
 | `GET` | `/alertasResiduos` | Lista os alertas gerados pelo consumidor da fila, do mais recente para o mais antigo ([Mensageria](#mensageria-carta-bônus-c)) | A1 e A2 | `200`   | Nenhum |
+| `GET` | `/assistente/status` | Diz se o servidor de modelos de IA está no ar e quais modelos tem | Nenhuma | `200` | Nenhum |
+| `POST` | `/assistente` | Conversa com um modelo de IA que usa as tools do [MCP](#mcp-assistente-de-ia) | Nenhuma | `200` | `400`, `502` |
 
 Exemplo de requisição:
 
@@ -142,9 +158,196 @@ Resposta, `201 Created`:
 }
 ```
 
+### Exemplos de cada rota
+
+Endereço base: `http://localhost:8080`. Valores aceitos: `unidadeMedida` em `UNIDADE`, `PECA`, `METRO`, `QUILO`; `movimentacaoResiduo` em `ENTRADA`, `SAIDA`. O `POST /movimentacoesResiduos` já tem exemplo acima.
+
+#### Tipos de materiais
+
+`GET /tiposMateriais` → `200`
+
+```json
+[{ "id": 1, "nome": "Metal" }, { "id": 2, "nome": "Biológico" }]
+```
+
+`GET /tiposMateriais/1` → `200`
+
+```json
+{ "id": 1, "nome": "Metal" }
+```
+
+`POST /tiposMateriais` → `201`
+
+```json
+// requisição
+{ "nome": "Metal" }
+// resposta
+{ "id": 1, "nome": "Metal" }
+```
+
+`PUT /tiposMateriais/1` → `200`
+
+```json
+// requisição
+{ "nome": "Metal e ligas" }
+// resposta
+{ "id": 1, "nome": "Metal e ligas" }
+```
+
+`DELETE /tiposMateriais/1` → `204`, sem corpo. Se algum material ainda usa o tipo, devolve `400`.
+
+#### Materiais
+
+`GET /materiais` → `200` (cada material com o `saldo`)
+
+```json
+[
+  {
+    "id": 1,
+    "nome": "Sucata de alumínio",
+    "unidadeMedida": "QUILO",
+    "precoPorUnidade": 8.5,
+    "tipoMaterial": { "id": 1, "nome": "Metal" },
+    "saldo": 10.0
+  }
+]
+```
+
+`GET /materiais/1` → `200`: o mesmo objeto de um item acima.
+
+`POST /materiais` → `201` (regra R3; o material nasce com `saldo` zero)
+
+```json
+// requisição
+{
+  "nome": "Sucata de alumínio",
+  "precoPorUnidade": 8.5,
+  "unidadeMedida": "QUILO",
+  "tipoMaterialId": 1
+}
+// resposta
+{
+  "id": 1,
+  "nome": "Sucata de alumínio",
+  "unidadeMedida": "QUILO",
+  "precoPorUnidade": 8.5,
+  "tipoMaterial": { "id": 1, "nome": "Metal" },
+  "saldo": 0.0
+}
+```
+
+`PUT /materiais/1` → `200` (regra R3; só `nome` e `precoPorUnidade` mudam)
+
+```json
+// requisição
+{ "nome": "Sucata de alumínio limpa", "precoPorUnidade": 9.75 }
+// resposta
+{
+  "id": 1,
+  "nome": "Sucata de alumínio limpa",
+  "unidadeMedida": "QUILO",
+  "precoPorUnidade": 9.75,
+  "tipoMaterial": { "id": 1, "nome": "Metal" },
+  "saldo": 10.0
+}
+```
+
+`DELETE /materiais/1` → `204`, sem corpo. Se o material ainda tem movimentações, devolve `400`.
+
+#### Movimentações de resíduos
+
+`GET /movimentacoesResiduos` e `GET /movimentacoesResiduos?materialId=1` → `200`, da mais recente para a mais antiga (o `material` de cada item vem como no exemplo do `POST`; foi omitido aqui)
+
+```json
+[
+  {
+    "id": 2,
+    "tipoMovimentacaoResiduo": "SAIDA",
+    "quantidade": -15.0,
+    "descricao": "Saída referente à venda do material para terceiros",
+    "criadoEm": "2026-10-15T14:23:11"
+  },
+  {
+    "id": 1,
+    "tipoMovimentacaoResiduo": "ENTRADA",
+    "quantidade": 25.0,
+    "descricao": "Entrada referente à sobra da produção",
+    "criadoEm": "2026-10-15T09:10:47"
+  }
+]
+```
+
+`GET /movimentacoesResiduos/1` → `200`: o mesmo objeto de um item acima, com `material`.
+
+`DELETE /movimentacoesResiduos/1` → `204`, sem corpo.
+
+#### Alertas
+
+`GET /alertasResiduos` → `200`, do mais recente para o mais antigo
+
+```json
+[
+  {
+    "id": 1,
+    "tipo": "VALOR_PARADO",
+    "movimentacaoId": 3,
+    "materialId": 1,
+    "materialNome": "Sucata de alumínio",
+    "saldo": 150.0,
+    "valorParado": 1275.0,
+    "mensagem": "Há R$ 1.275,00 parados em \"Sucata de alumínio\" (saldo de 150,00 quilo), chegou ao limite de R$ 1.000,00: vale vender ou reaproveitar.",
+    "criadoEm": "2026-12-03T14:23:11"
+  }
+]
+```
+
+#### Assistente de IA
+
+`GET /assistente/status` → `200`
+
+```json
+{
+  "disponivel": true,
+  "servidor": "http://localhost:11434/v1",
+  "modeloPadrao": "qwen2.5:3b",
+  "modelos": ["qwen2.5:3b"],
+  "mensagem": null
+}
+```
+
+`POST /assistente` → `200`. O modelo recebe as tools do MCP; as que ele chamar aparecem em `passos`. Com `somenteLeitura: true` ele só vê as tools que não alteram dados.
+
+```json
+// requisição
+{
+  "mensagens": [{ "papel": "usuario", "texto": "Liste os materiais com o saldo" }],
+  "modelo": "",
+  "somenteLeitura": true
+}
+// resposta
+{
+  "resposta": "A Sucata de alumínio tem saldo de 10 kg.",
+  "modelo": "qwen2.5:3b",
+  "passos": [
+    { "ferramenta": "listar_materiais", "argumentos": "{}", "resultado": "[...]", "erro": false }
+  ]
+}
+```
+
 ### Erros
 
-Todo erro sai no mesmo formato. Este é o `400` de uma regra de negócio violada (R1):
+Todo erro sai no mesmo formato (`ErroDTO`): `status`, `erro`, `mensagem`, `caminho`, `timestamp` e `campos`. Esta tabela mostra quando cada status aparece; os exemplos vêm logo abaixo.
+
+| Status | Quando acontece |
+|---|---|
+| `400` | Regra de negócio violada (R1, R2 ou R3): a `mensagem` diz qual |
+| `400` | Campo inválido no corpo: a lista `campos` diz qual corrigir |
+| `400` | JSON ilegível, ou parâmetro com tipo errado (`?materialId=abc`) |
+| `400` | Apagar um tipo de material ou um material que ainda é usado por outro registro |
+| `404` | Id que não existe, na rota ou no corpo (`materialId`, `tipoMaterialId`) |
+| `502` | O servidor de modelos do assistente está fora do ar ou falhou (só em `/assistente`) |
+
+**`400`, regra de negócio violada (R1)**, em `POST /movimentacoesResiduos`:
 
 ```json
 {
@@ -157,7 +360,35 @@ Todo erro sai no mesmo formato. Este é o `400` de uma regra de negócio violada
 }
 ```
 
-Um campo inválido também devolve `400`, com a lista `campos` dizendo qual campo corrigir. Um id que não existe devolve `404`.
+**`400`, campo inválido**, em `POST /tiposMateriais` com `{ "nome": "" }`. A mensagem de cada campo vem da validação do DTO:
+
+```json
+{
+  "status": 400,
+  "erro": "Bad Request",
+  "mensagem": "Dados inválidos: confira a lista de campos",
+  "caminho": "/tiposMateriais",
+  "timestamp": "2026-10-14T19:30:00",
+  "campos": [{ "campo": "nome", "mensagem": "Nome não pode ser vazio!" }]
+}
+```
+
+**`404`, id que não existe**, em `GET /materiais/999`:
+
+```json
+{
+  "status": 404,
+  "erro": "Not Found",
+  "mensagem": "Material não encontrado!",
+  "caminho": "/materiais/999",
+  "timestamp": "2026-10-14T19:30:00",
+  "campos": []
+}
+```
+
+**`400`, parâmetro com tipo errado**, em `GET /movimentacoesResiduos?materialId=abc`: devolve a mensagem "Parâmetro inválido: confira a lista de campos", e `campos` identifica o parâmetro `materialId`.
+
+**`502`, servidor de modelos fora do ar**, em `POST /assistente`: o mesmo formato, com `status` `502`, `erro` `Bad Gateway` e a `mensagem` explicando a falha.
 
 ### As planejadas
 
@@ -205,6 +436,18 @@ npm run dev
 Abra `http://127.0.0.1:5173`. Para verificar os tipos e gerar a versão de produção: `npm run build`.
 
 O frontend é independente do backend: executar os comandos Maven descritos acima continua sem exigir Node.js nem o build da interface.
+
+## Carta-desafio sorteada
+
+**C3 — 🤖 Segundo Cérebro** (Aula 14: MCP + IA no desenvolvimento): expor parte da API para um agente de IA operar, para automatizar tarefas do domínio. A mensageria é a carta secreta C★, implementada além da sorteada ([Mensageria](#mensageria-carta-bônus-c)).
+
+| Critério de aceite | Como foi atendido |
+|---|---|
+| Servidor MCP com ao menos uma tool ligada a uma funcionalidade real da API | O servidor MCP sobe junto com a API em `/mcp`. As 8 tools chamam os mesmos Services das rotas REST (`MaterialService`, `MovimentacaoResiduoService`, `TipoMaterialService`), em `mcp/EconomiaCircularMcpTools.java`. O recurso `economia-circular://regras` e o prompt `planejar_coleta` ficam em `mcp/EconomiaCircularMcpContexto.java` |
+| Descrição clara da tool para o agente saber quando usá-la | Cada tool tem `description` que diz quando usar, o que consultar antes (por exemplo `listar_materiais` antes de `registrar_movimentacao_residuo`) e as regras que valem. Tools de leitura e de escrita são marcadas com `readOnlyHint` e `destructiveHint` |
+| Demonstração de um agente chamando a tool com sucesso | Pelo Claude Code ou Claude Desktop, como em [MCP](#mcp-assistente-de-ia), ou pela tela `assistente.html` da própria API (`POST /assistente`), que mostra cada tool chamada em `passos` |
+
+**Integração com o tema.** O agente opera o estoque de resíduos: consulta materiais e saldos, cadastra material e registra entradas e saídas respeitando R1, R2 e R3. Uma entrada ou saída registrada pelo agente também publica o evento na fila e pode gerar alerta, como pela rota REST.
 
 ## MCP (assistente de IA)
 
@@ -326,6 +569,15 @@ Os alertas aparecem em `GET /alertasResiduos` alguns instantes depois da movimen
 4. Broker fora do ar: `docker compose stop rabbitmq` (ou `docker compose pause rabbitmq`, que simula um broker travado), registre outra movimentação: `201` imediato e log `WARN`. `docker compose start rabbitmq` (ou `unpause`) para voltar.
 5. Pico de acessos na fila: `docker compose --profile carga run --rm perftest` publica 200 eventos/s por 30 s (`CARGA_TAXA` e `CARGA_SEGUNDOS` mudam isso). Os eventos do perftest usam o material 1: se ele não existir, são consumidos e ignorados com log `WARN`.
 6. Métricas: <http://localhost:8080/actuator/metrics/residuos.eventos.publicados> e `.../residuos.eventos.consumidos`. Saúde do banco e do broker: <http://localhost:8080/actuator/health>.
+
+## Limitações do projeto
+- **Sem autenticação.** Nenhuma rota exige login, inclusive o `/mcp` e o `/assistente`. Use o MCP só em ambiente local.
+- **Eventos podem se perder.** Com o RabbitMQ fora do ar ou o pool de envio lotado, a movimentação é gravada, mas o evento daquela movimentação é perdido (não há outbox) e o alerta correspondente não é gerado.
+- **Saldo calculado na hora.** O saldo é a soma das movimentações, calculada a cada consulta, sem coluna de saldo guardada.
+- **Assistente depende de um modelo local.** `/assistente` precisa do Ollama (profile `ia` do `docker-compose.yml`) ou de outro servidor compatível. Modelos pequenos podem errar ao escolher tools.
+- **A API não roda dentro do `docker-compose.yml`.** O compose sobe PostgreSQL e RabbitMQ (e o Ollama, no profile `ia`); a API roda com `./mvnw spring-boot:run`.
+- **Testes de backend limitados.** Há testes do publisher de eventos e do `AlertaResiduoService`; as demais camadas não têm testes automatizados no backend.
+- **Fora do escopo:** logística de transporte de resíduos e gerenciamento de destinos homologados.
 
 ## Situação do projeto
 
