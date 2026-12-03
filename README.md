@@ -15,6 +15,7 @@ Projeto Final da disciplina de Backend (Engenharia de Software, SATC). **Etapa 1
 - [Entidades](#entidades)
 - [Rotas](#rotas)
 - [Como executar](#como-executar)
+- [MCP (assistente de IA)](#mcp-assistente-de-ia)
 - [Mensageria (carta bônus C★)](#mensageria-carta-bônus-c)
 - [Situação do projeto](#situação-do-projeto)
 - [Documentação](#documentação)
@@ -204,6 +205,55 @@ npm run dev
 Abra `http://127.0.0.1:5173`. Para verificar os tipos e gerar a versão de produção: `npm run build`.
 
 O frontend é independente do backend: executar os comandos Maven descritos acima continua sem exigir Node.js nem o build da interface.
+
+## MCP (assistente de IA)
+
+A própria API expõe um servidor MCP em `http://localhost:8080/mcp` (HTTP *streamable*). Com ele, um cliente de IA como o Claude consulta e altera o estoque conversando, usando as mesmas regras (R1, R2, R3) das rotas REST. O MCP só existe enquanto a API está no ar, e `localhost` é a máquina onde ela roda: para conectar, suba o projeto como em [Como executar](#como-executar).
+
+| Tool | O que faz |
+|---|---|
+| `listar_tipos_materiais` | Lista os tipos de materiais |
+| `listar_materiais` | Lista os materiais, com o saldo |
+| `buscar_material_por_id` | Busca um material, com o saldo |
+| `criar_material` | Cadastra um material |
+| `atualizar_material` | Edita um material |
+| `remover_material` | Remove um material |
+| `listar_movimentacoes` | Lista as entradas e saídas |
+| `registrar_movimentacao_residuo` | Registra uma entrada ou saída e publica o evento na [mensageria](#mensageria-carta-bônus-c) |
+
+Também expõe o recurso `economia-circular://regras`, com as regras de negócio, e o prompt `planejar_coleta`.
+
+**Conectar no Claude Code**, com a API no ar:
+
+```bash
+claude mcp add --transport http economia-circular http://localhost:8080/mcp
+claude mcp get economia-circular    # deve mostrar "Connected"
+```
+
+Abra uma sessão nova do Claude Code para as tools aparecerem.
+
+**Conectar no Claude Desktop:** em *Settings* → *Developer* → *Edit Config*, acrescente ao `claude_desktop_config.json` e reinicie o aplicativo (exige Node.js, porque o `mcp-remote` faz a ponte para o endereço HTTP):
+
+```json
+{
+  "mcpServers": {
+    "economia-circular": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "http://localhost:8080/mcp"]
+    }
+  }
+}
+```
+
+**Sem cliente de IA**, para ver e chamar as tools uma a uma: `npx @modelcontextprotocol/inspector`, com *Transport* `Streamable HTTP` e URL `http://localhost:8080/mcp`.
+
+**Para testar**, peça ao Claude, por exemplo:
+
+> Liste os materiais com o saldo. Depois cadastre "Papelão", unidade QUILO, R$ 0,80 por quilo, e registre uma ENTRADA de 300 kg de Papelão com a descrição "Coleta da cooperativa".
+
+A entrada aparece em `GET /movimentacoesResiduos` e, pela fila, pode gerar um alerta em `GET /alertasResiduos`.
+
+> O MCP não tem autenticação e as tools alteram dados. Use só local; não publique a API com o `/mcp` aberto.
 
 ## Mensageria (carta bônus C★)
 
