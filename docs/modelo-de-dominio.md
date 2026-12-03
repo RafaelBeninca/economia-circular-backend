@@ -89,3 +89,4 @@ Todas existem em `src/main/resources/db/migration`. A ordem importa: a tabela re
 | V4 | `V4__criar_tipos_movimentacoes_residuos.sql` | Enum `TipoMovimentacaoResiduo` (`entrada`, `saida`) |
 | V5 | `V5__criar_movimentacoes_residuos.sql` | Tabela `movimentacoes_residuos`, com a chave estrangeira para `materiais` |
 | V6 | `V6__adicionar_criado_em_movimentacoes_residuos.sql` | Coluna `criado_em` em `movimentacoes_residuos`. `DEFAULT NOW()` é obrigatório: a coluna nasce `NOT NULL` e a tabela pode já ter linhas |
+| V7 | `V7__criar_alertas_residuos.sql` | Tabela `alertas_residuos`, preenchida pelo consumidor da fila (mensageria). `tipo` é `VARCHAR`, não enum do PostgreSQL; sem chave estrangeira, porque o alerta é histórico; `UNIQUE (movimentacao_id, tipo)` garante a idempotência |

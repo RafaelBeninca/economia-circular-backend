@@ -15,6 +15,7 @@ Projeto Final da disciplina de Backend (Engenharia de Software, SATC). **Etapa 1
 - [Entidades](#entidades)
 - [Rotas](#rotas)
 - [Como executar](#como-executar)
+- [Mensageria (carta bônus C★)](#mensageria-carta-bônus-c)
 - [Situação do projeto](#situação-do-projeto)
 - [Documentação](#documentação)
 
@@ -57,6 +58,7 @@ Os resíduos gerados na produção não têm gestão, onde ninguém sabe ao cert
 | Banco de dados | PostgreSQL 16, em Docker |
 | Migrations | Flyway |
 | Documentação da API | springdoc-openapi (Swagger UI) |
+| Mensageria | RabbitMQ 3.13, em Docker, com Spring AMQP ([detalhes](#mensageria-carta-bônus-c)) |
 | CORS | Liberado para `http://localhost:5173` e `http://127.0.0.1:5173`, os endereços do front em desenvolvimento |
 
 ## Arquitetura
@@ -101,6 +103,7 @@ Atributos, tipos e o diagrama das tabelas estão em [docs/modelo-de-dominio.md](
 | `GET` | `/movimentacoesResiduos/{id}` | Busca uma movimentação | Nenhuma | `200`   | `404` |
 | `POST` | `/movimentacoesResiduos` | Registra uma entrada ou saída de resíduo | R1 e R2 | `201`   | `400`, `404` |
 | `DELETE` | `/movimentacoesResiduos/{id}` | Remove uma movimentação | Nenhuma | `204` | `404` |
+| `GET` | `/alertasResiduos` | Lista os alertas gerados pelo consumidor da fila, do mais recente para o mais antigo ([Mensageria](#mensageria-carta-bônus-c)) | A1 e A2 | `200`   | Nenhum |
 
 Exemplo de requisição:
 
@@ -173,7 +176,7 @@ Pré-requisitos: JDK 25, Docker Desktop aberto e Git.
 git clone https://github.com/RafaelBeninca/economia-circular-backend.git
 cd economia-circular-backend
 
-docker compose up -d          # sobe o PostgreSQL na porta 5437
+docker compose up -d          # sobe o PostgreSQL (porta 5437) e o RabbitMQ (5677, painel em 15677)
 ./mvnw spring-boot:run        # Windows: .\mvnw.cmd spring-boot:run
 ```
 
@@ -186,7 +189,7 @@ Com a API no ar:
 
 Para testar as rotas, use o Swagger UI ou o **Postman**. No Postman, importe todas as rotas de uma vez: **Import** → **Link** → `http://localhost:8080/v3/api-docs`.
 
-Para parar: `Ctrl+C` na API e `docker compose stop` no banco. Para apagar o banco e rodar as migrations do zero: `docker compose down -v` e suba de novo.
+Para parar: `Ctrl+C` na API e `docker compose stop` no banco e no RabbitMQ. Para apagar o banco e rodar as migrations do zero: `docker compose down -v` e suba de novo.
 
 ## Frontend
 
@@ -201,6 +204,77 @@ npm run dev
 Abra `http://127.0.0.1:5173`. Para verificar os tipos e gerar a versão de produção: `npm run build`.
 
 O frontend é independente do backend: executar os comandos Maven descritos acima continua sem exigir Node.js nem o build da interface.
+
+## Mensageria (carta bônus C★)
+
+**Broker:** RabbitMQ 3.13, em Docker (serviço `rabbitmq` do `docker-compose.yml`), com Spring AMQP (`spring-boot-starter-amqp`). O padrão segue o exemplo das Aulas 12 a 14.
+
+**Por quê:** registrar uma movimentação é rápido; avaliar o que ela significa para o material (esgotou? acumulou dinheiro parado?) é trabalho extra que não precisa atrasar a resposta. A API grava, publica um evento e responde `201`. O consumidor faz a avaliação depois, no próprio ritmo. Num pico de acessos, os eventos se acumulam na fila, que é durável, em vez de segurar as requisições.
+
+```text
+POST /movimentacoesResiduos  (ou a tool MCP registrar_movimentacao_residuo)
+  └─ MovimentacaoResiduoService: valida R1/R2, grava no banco
+       └─ MovimentacaoResiduoEventoPublisher ──"movimentacao.registrada"──> [exchange residuos.eventos]
+  <── 201 Created (não espera o consumidor)                                   │ movimentacao.*
+                                                                              ▼
+                                                                      [fila residuos.alertas] ──falhou 3x──> [residuos.alertas.dlq]
+                                                                              │
+                                                AlertaResiduoListener ◄───────┘  (outra thread, assíncrono)
+                                                  └─ AlertaResiduoService: recalcula saldo e valor parado,
+                                                     grava alertas em alertas_residuos  ──> GET /alertasResiduos
+```
+
+**Evento publicado:** `movimentacao.registrada`, na exchange `residuos.eventos` (topic), sempre que uma entrada ou saída é gravada, pela rota REST ou pela tool do MCP. É publicado **depois** de a movimentação estar gravada. Corpo, em JSON (`MovimentacaoResiduoEventoDTO`):
+
+```json
+{
+  "tipo": "REGISTRADA",
+  "movimentacaoId": 7,
+  "materialId": 1,
+  "materialNome": "Sucata de alumínio",
+  "tipoMovimentacao": "SAIDA",
+  "quantidade": -15.0,
+  "ocorridoEm": "2026-12-03T17:20:05Z"
+}
+```
+
+**O que o consumidor faz** (`AlertaResiduoListener` → `AlertaResiduoService`): busca o material, recalcula o saldo e o valor parado (saldo × preço por unidade) e grava um alerta na tabela `alertas_residuos` (migration V7) quando uma das regras dispara:
+
+| # | Alerta | Quando |
+|---|---|---|
+| A1 | `ESGOTADO` | Uma `SAIDA` deixou o saldo do material em zero |
+| A2 | `VALOR_PARADO` | Uma `ENTRADA` deixou o valor parado igual ou acima de `alertas.valor-limite` (padrão R$ 1.000, variável `ALERTAS_VALOR_LIMITE`): vale vender ou reaproveitar |
+
+Os alertas aparecem em `GET /alertasResiduos` alguns instantes depois da movimentação.
+
+**Confiabilidade:**
+
+| Situação | O que acontece |
+|---|---|
+| RabbitMQ fora do ar ou lento | A movimentação é gravada e a rota responde `201` normalmente. A conexão desiste em 2 s (`spring.rabbitmq.connection-timeout`), a falha vira log `WARN` e a métrica `residuos.eventos.publicados{resultado=falha}`. O evento daquela movimentação é perdido (não há outbox) |
+| Consumidor falha ao processar | Até 3 tentativas (1 s, depois 2 s). Depois disso a mensagem vai para a fila `residuos.alertas.dlq`, sem travar a fila principal |
+| A mesma mensagem chega duas vezes | Não duplica o alerta: o consumidor confere se já existe e a tabela tem `UNIQUE (movimentacao_id, tipo)` |
+| Material removido antes do consumo | O evento é ignorado com log `WARN` |
+
+**Onde está no código:**
+
+| Peça | Arquivo |
+|---|---|
+| Topologia (exchange, filas, DLQ, binding) | `config/RabbitConfig.java` e `carga/definitions.json` (o broker já sobe com ela) |
+| Evento | `dto/MovimentacaoResiduoEventoDTO.java` |
+| Producer | `messaging/MovimentacaoResiduoEventoPublisher.java`, chamado por `service/MovimentacaoResiduoService.criar` |
+| Consumer | `messaging/AlertaResiduoListener.java` → `service/AlertaResiduoService.java` |
+| Alerta | `model/AlertaResiduo.java`, `V7__criar_alertas_residuos.sql`, `controller/AlertaResiduoController.java` |
+| Testes | `src/test/java/api/messaging/MovimentacaoResiduoEventoPublisherTest.java` e `src/test/java/api/service/AlertaResiduoServiceTest.java` |
+
+**Como ver funcionando:**
+
+1. Suba tudo (`docker compose up -d` e `./mvnw spring-boot:run`) e registre uma entrada grande o bastante, por exemplo 200 kg de um material de R$ 8,50/kg.
+2. `GET /alertasResiduos` mostra o alerta `VALOR_PARADO`. O log da API mostra `Evento publicado`, `Evento recebido` e `[ALERTA VALOR_PARADO]`.
+3. Painel do RabbitMQ: <http://localhost:15677> (usuário e senha `projeto`), aba **Queues**: `residuos.alertas` e `residuos.alertas.dlq`.
+4. Broker fora do ar: `docker compose stop rabbitmq`, registre outra movimentação: `201` imediato e log `WARN`. `docker compose start rabbitmq` para voltar.
+5. Pico de acessos na fila: `docker compose --profile carga run --rm perftest` publica 200 eventos/s por 30 s (`CARGA_TAXA` e `CARGA_SEGUNDOS` mudam isso). Os eventos do perftest usam o material 1: se ele não existir, são consumidos e ignorados com log `WARN`.
+6. Métricas: <http://localhost:8080/actuator/metrics/residuos.eventos.publicados> e `.../residuos.eventos.consumidos`. Saúde do banco e do broker: <http://localhost:8080/actuator/health>.
 
 ## Situação do projeto
 

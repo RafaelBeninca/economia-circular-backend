@@ -61,9 +61,17 @@ As duas formas saem ordenadas por `criadoEm`, da movimentação mais recente par
 
 Um valor que não pode ser convertido para `Long`, como `?materialId=abc`, devolve `400` no formato `ErroDTO`, com o parâmetro identificado na lista `campos`.
 
+### Alertas de resíduos
+
+| Verbo | Caminho | O que faz | Entrada | Saída | Sucesso | Erros | Funciona |
+|---|---|---|---|---|---------|---|---|
+| `GET` | `/alertasResiduos` | Lista os alertas, do mais recente para o mais antigo | Nenhuma | lista de `AlertaResiduoResponseDTO` | `200`   | Nenhum | sim |
+
+Não há `POST`: quem cria alerta é o consumidor da fila `residuos.alertas`, a partir do evento `movimentacao.registrada` (veja a seção Mensageria do README). Por isso um alerta aparece alguns instantes depois da movimentação que o gerou.
+
 ### Rotas que não são CRUD
 
-Não há rotas fora do CRUD.
+`GET /alertasResiduos` é só leitura de um resultado produzido de forma assíncrona; não há outras rotas fora do CRUD.
 
 ## Rotas origem das regras de negócio
 
@@ -88,6 +96,8 @@ O que entra não é igual ao que sai: o cliente não envia `id`.
 | `MaterialComSaldoResponseDTO` | saída | o mesmo do `MaterialResponseDTO`, mais `saldo` | Nenhuma |
 | `MovimentacaoResiduoRequestDTO` | entrada | `materialId`, `movimentacaoResiduo`, `quantidade`, `descricao` | todos obrigatórios; `descricao` com `@NotBlank`; `quantidade` diferente de zero |
 | `MovimentacaoResiduoResponseDTO` | saída | `id`, `material` (`MaterialResponseDTO`), `tipoMovimentacaoResiduo`, `quantidade`, `descricao`, `criadoEm` | Nenhuma |
+| `AlertaResiduoResponseDTO` | saída | `id`, `tipo` (`ESGOTADO` ou `VALOR_PARADO`), `movimentacaoId`, `materialId`, `materialNome`, `saldo`, `valorParado`, `mensagem`, `criadoEm` | Nenhuma |
+| `MovimentacaoResiduoEventoDTO` | evento (RabbitMQ) | `tipo`, `movimentacaoId`, `materialId`, `materialNome`, `tipoMovimentacao`, `quantidade`, `ocorridoEm` | Nenhuma: não entra por HTTP |
 
 Valores aceitos: `unidadeMedida` em `UNIDADE`, `PECA`, `METRO`, `QUILO`; `movimentacaoResiduo` em `ENTRADA`, `SAIDA`.
 
