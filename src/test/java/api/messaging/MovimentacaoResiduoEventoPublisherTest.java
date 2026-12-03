@@ -9,6 +9,10 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.RejectedExecutionException;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -30,8 +34,9 @@ class MovimentacaoResiduoEventoPublisherTest {
 
     private final RabbitTemplate rabbitTemplate = mock(RabbitTemplate.class);
     private final SimpleMeterRegistry metricas = new SimpleMeterRegistry();
+    // Nos testes o envio roda na hora (Runnable::run), em vez de ir para o pool de threads.
     private final MovimentacaoResiduoEventoPublisher publisher =
-            new MovimentacaoResiduoEventoPublisher(rabbitTemplate, metricas);
+            new MovimentacaoResiduoEventoPublisher(rabbitTemplate, metricas, Runnable::run);
 
     @AfterEach
     void limparTransacaoSimulada() {
@@ -103,5 +108,32 @@ class MovimentacaoResiduoEventoPublisherTest {
         TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
         verify(rabbitTemplate).convertAndSend(eq(RabbitConfig.EXCHANGE),
                 eq(RabbitConfig.ROUTING_KEY_MOVIMENTACAO_REGISTRADA), any(Object.class));
+    }
+
+    @Test
+    @DisplayName("a requisição não espera o RabbitMQ: o envio só acontece quando o pool o executa")
+    void naoEsperaOEnvio() {
+        List<Runnable> agendados = new ArrayList<>();
+        var publisherComPool = new MovimentacaoResiduoEventoPublisher(rabbitTemplate, metricas, agendados::add);
+
+        publisherComPool.publicarRegistrada(movimentacao());
+        verify(rabbitTemplate, never()).convertAndSend(any(String.class), any(String.class), any(Object.class));
+        assertThat(agendados).hasSize(1);
+
+        agendados.getFirst().run(); // o pool de envio executa
+        verify(rabbitTemplate).convertAndSend(eq(RabbitConfig.EXCHANGE),
+                eq(RabbitConfig.ROUTING_KEY_MOVIMENTACAO_REGISTRADA), any(Object.class));
+    }
+
+    @Test
+    @DisplayName("pool de envio lotado (broker travado num pico): descarta sem lançar e conta como descartado")
+    void poolLotadoDescarta() {
+        var publisherLotado = new MovimentacaoResiduoEventoPublisher(rabbitTemplate, metricas, tarefa -> {
+            throw new RejectedExecutionException("fila cheia");
+        });
+
+        assertThatCode(() -> publisherLotado.publicarRegistrada(movimentacao())).doesNotThrowAnyException();
+        assertThat(contador("descartado")).isEqualTo(1.0);
+        verify(rabbitTemplate, never()).convertAndSend(any(String.class), any(String.class), any(Object.class));
     }
 }

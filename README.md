@@ -251,7 +251,8 @@ Os alertas aparecem em `GET /alertasResiduos` alguns instantes depois da movimen
 
 | Situação | O que acontece |
 |---|---|
-| RabbitMQ fora do ar ou lento | A movimentação é gravada e a rota responde `201` normalmente. A conexão desiste em 2 s (`spring.rabbitmq.connection-timeout`), a falha vira log `WARN` e a métrica `residuos.eventos.publicados{resultado=falha}`. O evento daquela movimentação é perdido (não há outbox) |
+| RabbitMQ fora do ar ou travado | A movimentação é gravada e a rota responde `201` na hora. O envio ao broker acontece fora da thread da requisição, num pool de 2 threads (`publica-evento-*`) com até 1.000 envios pendentes. Se o broker recusar, a falha vira log `WARN` e a métrica `residuos.eventos.publicados{resultado=falha}`; com o pool lotado, `resultado=descartado`. Nesses casos o evento daquela movimentação é perdido (não há outbox) |
+| Por que o pool | Medido com `docker compose pause rabbitmq`: com o envio dentro da requisição, reconectar a um broker travado segurava o `POST` por 10 a 50 s. Com o pool, o `POST` respondeu em 12 a 36 ms, e os eventos foram publicados quando o broker voltou. O pool não é a fila: a fila é a do RabbitMQ |
 | Consumidor falha ao processar | Até 3 tentativas (1 s, depois 2 s). Depois disso a mensagem vai para a fila `residuos.alertas.dlq`, sem travar a fila principal |
 | A mesma mensagem chega duas vezes | Não duplica o alerta: o consumidor confere se já existe e a tabela tem `UNIQUE (movimentacao_id, tipo)` |
 | Material removido antes do consumo | O evento é ignorado com log `WARN` |
@@ -272,7 +273,7 @@ Os alertas aparecem em `GET /alertasResiduos` alguns instantes depois da movimen
 1. Suba tudo (`docker compose up -d` e `./mvnw spring-boot:run`) e registre uma entrada grande o bastante, por exemplo 200 kg de um material de R$ 8,50/kg.
 2. `GET /alertasResiduos` mostra o alerta `VALOR_PARADO`. O log da API mostra `Evento publicado`, `Evento recebido` e `[ALERTA VALOR_PARADO]`.
 3. Painel do RabbitMQ: <http://localhost:15677> (usuário e senha `projeto`), aba **Queues**: `residuos.alertas` e `residuos.alertas.dlq`.
-4. Broker fora do ar: `docker compose stop rabbitmq`, registre outra movimentação: `201` imediato e log `WARN`. `docker compose start rabbitmq` para voltar.
+4. Broker fora do ar: `docker compose stop rabbitmq` (ou `docker compose pause rabbitmq`, que simula um broker travado), registre outra movimentação: `201` imediato e log `WARN`. `docker compose start rabbitmq` (ou `unpause`) para voltar.
 5. Pico de acessos na fila: `docker compose --profile carga run --rm perftest` publica 200 eventos/s por 30 s (`CARGA_TAXA` e `CARGA_SEGUNDOS` mudam isso). Os eventos do perftest usam o material 1: se ele não existir, são consumidos e ignorados com log `WARN`.
 6. Métricas: <http://localhost:8080/actuator/metrics/residuos.eventos.publicados> e `.../residuos.eventos.consumidos`. Saúde do banco e do broker: <http://localhost:8080/actuator/health>.
 
