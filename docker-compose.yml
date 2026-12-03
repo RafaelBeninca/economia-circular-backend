@@ -5,6 +5,32 @@ name: projeto-final
 
 # Define os serviços que serão executados pelo Docker Compose.
 services:
+  ollama:
+    image: ollama/ollama:0.40.12
+    container_name: aula14-tarefas-ollama
+    profiles: ["ia"]
+    ports:
+      # http://localhost:11434/v1 é o endereço que a API usa quando roda pela IDE.
+      - "11434:11434"
+    volumes:
+      # O modelo baixado fica no volume: não baixa de novo a cada subida.
+      - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Baixa o modelo uma vez (ollama pull) e termina. Os próximos "up" são instantâneos.
+  ollama-modelo:
+    image: ollama/ollama:0.40.12
+    profiles: ["ia"]
+    environment:
+      OLLAMA_HOST: ollama:11434
+    command: ["pull", "${ASSISTENTE_MODELO:-qwen2.5:3b}"]
+    depends_on:
+      ollama:
+        condition: service_healthy
   # Declara o serviço do banco de dados da aplicação.
   postgres:
     # Usa uma imagem leve do PostgreSQL 16, a mesma das Aulas 08 e 09.
@@ -42,3 +68,4 @@ services:
 volumes:
   # Mantém os dados do PostgreSQL entre reinicializações.
   postgres_data:
+  ollama_data:
